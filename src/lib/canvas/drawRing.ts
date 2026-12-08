@@ -1,5 +1,5 @@
 import type { CellSpacing, RenderMode, Density } from '$lib/types';
-import { ringTilt, RING_PATH_RADIUS, RING_TUBE_WIDTH } from './ringGeometry';
+import { ringTilt, ringShape, getRingAspectRatio, RING_OUTER_RADIUS } from './ringGeometry';
 
 /**
  * Ring sprites.
@@ -24,6 +24,8 @@ export interface RingSprites {
 	/** Diagrammatic mode: the ring image for even rows and for odd rows. */
 	even: SpritePart | null;
 	odd: SpritePart | null;
+	/** Rings mode: the whole ring. Used when the view is too small to show the weave. */
+	full: SpritePart | null;
 	/** Rings mode: the three slices used for the interlocking z-order. */
 	top: SpritePart | null;
 	middle: SpritePart | null;
@@ -37,13 +39,13 @@ export interface SpriteSet {
 }
 
 /** Half of the rings-mode sprite box: outer edge of the dark stroke, plus 1 unit. */
-const RING_SPRITE_HALF = RING_PATH_RADIUS + (RING_TUBE_WIDTH + 2) / 2 + 1;
+const RING_SPRITE_HALF = RING_OUTER_RADIUS + 2;
 
 let cachedKey = '';
 let cachedSet: SpriteSet | null = null;
 
 export function getSpriteSet(renderMode: RenderMode, density: Density, spacing: CellSpacing, scale: number): SpriteSet {
-	const key = `${renderMode}|${density}|${scale}`;
+	const key = `${renderMode}|${density}|${scale}|${getRingAspectRatio()}`;
 	if (cachedSet && cachedKey === key) return cachedSet;
 
 	const half = renderMode === 'rings' ? RING_SPRITE_HALF : Math.max(spacing.radiusX, spacing.radiusY) + 2;
@@ -80,8 +82,9 @@ export function getSpriteSet(renderMode: RenderMode, density: Density, spacing: 
 
 	function build(color: string): RingSprites {
 		if (renderMode === 'rings') {
+			const { pathRadius, tubeWidth } = ringShape();
 			const full = fullSprite((ctx) =>
-				drawCircularAnnulus(ctx, 0, 0, RING_PATH_RADIUS, RING_TUBE_WIDTH, color, 0, Math.PI * 2)
+				drawCircularAnnulus(ctx, 0, 0, pathRadius, tubeWidth, color, 0, Math.PI * 2)
 			);
 			// Slice boundaries at ±(cellH / 2) from the ring center, on whole pixel rows.
 			// The three bands then join with no gap and no overlap.
@@ -92,6 +95,7 @@ export function getSpriteSet(renderMode: RenderMode, density: Density, spacing: 
 			return {
 				even: null,
 				odd: null,
+				full: { canvas: full, y: 0, h: 2 * half },
 				top: band(full, 0, a),
 				middle: band(full, a, b),
 				bottom: band(full, b, sizePx)
@@ -104,7 +108,7 @@ export function getSpriteSet(renderMode: RenderMode, density: Density, spacing: 
 			y: 0,
 			h: 2 * half
 		});
-		return { even: part(0), odd: part(1), top: null, middle: null, bottom: null };
+		return { even: part(0), odd: part(1), full: null, top: null, middle: null, bottom: null };
 	}
 
 	cachedKey = key;
@@ -129,9 +133,10 @@ export function drawRingGlow(ctx: CanvasRenderingContext2D, x: number, y: number
 	ctx.shadowColor = current ? '#ffd700' : '#00bfff';
 	ctx.shadowBlur = current ? 18 : 14;
 	ctx.beginPath();
-	ctx.arc(x, y, RING_PATH_RADIUS, 0, Math.PI * 2);
+	const { pathRadius, tubeWidth } = ringShape();
+	ctx.arc(x, y, pathRadius, 0, Math.PI * 2);
 	ctx.strokeStyle = current ? '#ffd700' : '#00bfff';
-	ctx.lineWidth = RING_TUBE_WIDTH + 4;
+	ctx.lineWidth = tubeWidth + 4;
 	ctx.stroke();
 	ctx.restore();
 }

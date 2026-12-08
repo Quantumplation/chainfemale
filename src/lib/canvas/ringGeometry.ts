@@ -19,17 +19,50 @@ export const PACKED_SPACING: CellSpacing = {
 // --- Ring mode geometry (perfect circles) ---
 
 export const RING_OUTER_RADIUS = 18;
-export const RING_INNER_RADIUS = 14;
-export const RING_PATH_RADIUS = (RING_OUTER_RADIUS + RING_INNER_RADIUS) / 2; // 8
-export const RING_TUBE_WIDTH = RING_OUTER_RADIUS - RING_INNER_RADIUS; // 4
 
-// Ring spacing limits (density 0 = packed, density 1 = spread)
-const RING_MIN_CELL_H = 7; // very tight — rows heavily overlap
-const RING_MAX_CELL_H = 23; // max spread before interlocking breaks down
+/**
+ * Ring aspect ratio (AR): inner diameter divided by wire diameter.
+ * The outer radius stays constant. A smaller AR gives a thicker wire and a smaller hole.
+ */
+export const DEFAULT_RING_AR = 7;
+export const MIN_RING_AR = 3;
+export const MAX_RING_AR = 12;
+
+let ringAR = DEFAULT_RING_AR;
+
+export function setRingAspectRatio(ar: number): void {
+	if (!Number.isFinite(ar)) return;
+	ringAR = Math.max(MIN_RING_AR, Math.min(MAX_RING_AR, ar));
+}
+
+export function getRingAspectRatio(): number {
+	return ringAR;
+}
+
+/** Ring dimensions for the current aspect ratio, in grid units. */
+export function ringShape(): { tubeWidth: number; innerRadius: number; pathRadius: number } {
+	// outer diameter = inner diameter + 2 × wire, and inner diameter = AR × wire.
+	const tubeWidth = (2 * RING_OUTER_RADIUS) / (ringAR + 2);
+	return {
+		tubeWidth,
+		innerRadius: RING_OUTER_RADIUS - tubeWidth,
+		pathRadius: RING_OUTER_RADIUS - tubeWidth / 2
+	};
+}
+
+/** Row spacing limits in rings mode (density 0 = packed, density 1 = spread). */
+function ringCellHLimits(): { min: number; max: number } {
+	const { tubeWidth, innerRadius } = ringShape();
+	return {
+		min: tubeWidth + 3, // very tight — rows heavily overlap
+		max: 2 * innerRadius - tubeWidth - 1 // max spread before interlocking breaks down
+	};
+}
 
 export function getSpacing(renderMode: RenderMode, density: Density): CellSpacing {
 	if (renderMode === 'rings') {
-		const cellH = lerp(RING_MIN_CELL_H, RING_MAX_CELL_H, density);
+		const limits = ringCellHLimits();
+		const cellH = lerp(limits.min, limits.max, density);
 		return {
 			cellW: 2 * RING_OUTER_RADIUS,
 			cellH,
@@ -82,6 +115,24 @@ export function getUpperNeighbors(
 		return [
 			{ row: row - 1, col: col - 1 },
 			{ row: row - 1, col }
+		];
+	}
+}
+
+/** Get the 2 lower-row neighbor positions that thread through a ring. */
+export function getLowerNeighbors(
+	row: number,
+	col: number
+): { row: number; col: number }[] {
+	if (row % 2 === 1) {
+		return [
+			{ row: row + 1, col },
+			{ row: row + 1, col: col + 1 }
+		];
+	} else {
+		return [
+			{ row: row + 1, col: col - 1 },
+			{ row: row + 1, col }
 		];
 	}
 }

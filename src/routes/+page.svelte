@@ -8,7 +8,8 @@
 	import RingCounter from '$lib/components/RingCounter.svelte';
 	import { toolMode, renderMode, density, rotated, imageUploadOpen } from '$lib/stores/tools';
 	import { gridStore } from '$lib/stores/grid';
-	import { fitToContent, scrollToRing } from '$lib/stores/viewport';
+	import { scrollToRing } from '$lib/stores/viewport';
+	import { fitView, rotateImage, rotateOrientation } from '$lib/actions';
 	import { weavingState, advanceWeaving, goBackWeaving, getCurrentRing, stopWeaving } from '$lib/stores/weaving';
 	import type { RenderMode, Density } from '$lib/types';
 
@@ -75,17 +76,12 @@
 					renderMode.update((m) => (m === 'diagrammatic' ? 'rings' : 'diagrammatic'));
 					break;
 				case 't':
-					rotated.update((r) => !r);
+					if (e.shiftKey) rotateImage();
+					else rotateOrientation();
 					break;
-				case 'f': {
-					let grid: any;
-					gridStore.subscribe((g) => (grid = g))();
-					const container = document.querySelector('.canvas-container');
-					if (container) {
-						fitToContent(grid, currentRenderMode, currentDensity, container.clientWidth, container.clientHeight, currentRotated);
-					}
+				case 'f':
+					fitView();
 					break;
-				}
 			}
 		}
 

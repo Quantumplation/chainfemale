@@ -1,29 +1,7 @@
 import type { GridData, Viewport, RenderMode, Density, WeavingState } from '$lib/types';
-import { getSpacing, getUpperNeighbors } from './ringGeometry';
+import { getSpacing } from './ringGeometry';
+import { cellKey, getStepIndex, throughCells } from './weavingOrder';
 import { getSpriteSet, drawRingGlow, drawDiagramOutline, type RingSlice, type SpritePart } from './drawRing';
-
-type WeavingOrder = WeavingState['order'];
-
-/** Cell key → position in the weaving order. One map per order array. */
-const orderIndexCache = new WeakMap<WeavingOrder, Map<number, number>>();
-const KEY_STRIDE = 1_000_000;
-
-function cellKey(row: number, col: number): number {
-	return row * KEY_STRIDE + col;
-}
-
-function getOrderIndex(order: WeavingOrder): Map<number, number> {
-	let index = orderIndexCache.get(order);
-	if (!index) {
-		index = new Map();
-		for (let i = 0; i < order.length; i++) {
-			const key = cellKey(order[i].row, order[i].col);
-			if (!index.has(key)) index.set(key, i);
-		}
-		orderIndexCache.set(order, index);
-	}
-	return index;
-}
 
 export function drawGrid(
 	ctx: CanvasRenderingContext2D,
@@ -80,26 +58,20 @@ export function drawGrid(
 	const firstCol = Math.max(0, Math.floor((minX - margin) / spacing.cellW) - 1);
 	const lastColVisible = Math.ceil((maxX + margin) / spacing.cellW);
 
-	// Current weaving ring position
+	// Weaving: the current ring, and the rings that it goes through.
 	let weavingRow = -1;
 	let weavingCol = -1;
 	let orderIndex: Map<number, number> | null = null;
+	const neighborKeys: number[] = [];
 	if (weaving.active && weaving.order.length > 0) {
-		orderIndex = getOrderIndex(weaving.order);
+		orderIndex = getStepIndex(weaving.order);
 		if (weaving.currentIndex < weaving.order.length) {
 			const cur = weaving.order[weaving.currentIndex];
 			weavingRow = cur.row;
 			weavingCol = cur.col;
-		}
-	}
-
-	// The upper neighbors of the current weaving ring (at most 2).
-	const neighborKeys: number[] = [];
-	if (weaving.active && weavingRow >= 0) {
-		for (const n of getUpperNeighbors(weavingRow, weavingCol)) {
-			if (n.row >= 0 && n.row < rows && n.col >= 0 && n.col < grid[n.row].length) {
-				if (grid[n.row][n.col]) neighborKeys.push(cellKey(n.row, n.col));
-			}
+			const through = throughCells(grid, weaving);
+			for (const c of through.existing) neighborKeys.push(cellKey(c.row, c.col));
+			for (const c of through.added) neighborKeys.push(cellKey(c.row, c.col));
 		}
 	}
 
@@ -109,6 +81,9 @@ export function drawGrid(
 	const cellW = spacing.cellW;
 	const cellH = spacing.cellH;
 	const isRings = renderMode === 'rings';
+	// Below this zoom a ring covers a few pixels and the over-under order is not visible.
+	// Draw each ring one time, not as three slices.
+	const flatRings = isRings && zoom < 0.2;
 
 	function drawRowSlice(row: number, slice?: RingSlice) {
 		const cells = grid[row];
@@ -138,7 +113,7 @@ export function drawGrid(
 			const set = sprites.get(ring.color);
 			let part: SpritePart | null;
 			if (isRings) {
-				part = slice === 'top' ? set.top : slice === 'bottom' ? set.bottom : set.middle;
+				part = !slice ? set.full : slice === 'top' ? set.top : slice === 'bottom' ? set.bottom : set.middle;
 			} else {
 				part = odd ? set.odd : set.even;
 			}
@@ -167,7 +142,7 @@ export function drawGrid(
 		}
 	}
 
-	if (renderMode === 'rings') {
+	if (isRings && !flatRings) {
 		// Interlocking 3-slice z-order.
 		//
 		// Each ring is split into top/middle/bottom by horizontal clip lines
@@ -209,7 +184,7 @@ export function drawGrid(
 			}
 		}
 	} else {
-		// Diagrammatic: single-pass top-to-bottom
+		// Diagrammatic, or rings at a small zoom: single-pass top-to-bottom
 		for (let row = firstRow; row <= lastRow; row++) {
 			drawRowSlice(row);
 		}

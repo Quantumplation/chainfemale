@@ -2,7 +2,8 @@
 	import { onMount } from 'svelte';
 	import { gridStore, hexNeighbors } from '$lib/stores/grid';
 	import { viewport, pan, zoomAtPoint } from '$lib/stores/viewport';
-	import { toolMode, renderMode, density, rotated, brushSize } from '$lib/stores/tools';
+	import { fitView } from '$lib/actions';
+	import { toolMode, renderMode, density, rotated, brushSize, ringAR } from '$lib/stores/tools';
 	import { activeColor } from '$lib/stores/palette';
 	import { weavingState, jumpToRing } from '$lib/stores/weaving';
 	import { drawGrid } from '$lib/canvas/drawGrid';
@@ -38,6 +39,8 @@
 	toolMode.subscribe((t) => (currentTool = t));
 	activeColor.subscribe((c) => (currentColor = c));
 	weavingState.subscribe((w) => (currentWeaving = w));
+	let currentRingAR: number;
+	ringAR.subscribe((a) => (currentRingAR = a));
 
 	function render() {
 		if (!canvasEl) return;
@@ -58,17 +61,23 @@
 	}
 
 	// Re-render on any state change
-	$: if (canvasEl && currentGrid && currentViewport && currentRenderMode && currentDensity != null && currentRotated != null && currentWeaving) {
+	$: if (canvasEl && currentGrid && currentViewport && currentRenderMode && currentDensity != null && currentRotated != null && currentWeaving && currentRingAR) {
 		scheduleRender();
 	}
 
 	onMount(() => {
+		let fitted = false;
 		const ro = new ResizeObserver((entries) => {
 			for (const entry of entries) {
 				width = entry.contentRect.width;
 				height = entry.contentRect.height;
 				canvasEl.width = width;
 				canvasEl.height = height;
+				// Show the whole pattern when the page opens.
+				if (!fitted && width > 0 && height > 0) {
+					fitted = true;
+					fitView();
+				}
 				render();
 			}
 		});

@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
-import type { GridData, Ring } from '$lib/types';
+import type { CellSpacing, GridData, Ring } from '$lib/types';
+import { rotateGrid } from '$lib/canvas/rotateGrid';
 
 const MAX_UNDO = 50;
 const DEFAULT_ROWS = 30;
@@ -17,7 +18,23 @@ function cloneGrid(grid: GridData): GridData {
 }
 
 function createGridStore() {
-	const { subscribe, set, update } = writable<GridData>(createEmptyGrid(DEFAULT_ROWS, DEFAULT_COLS));
+	const store = writable<GridData>(createEmptyGrid(DEFAULT_ROWS, DEFAULT_COLS));
+	const { subscribe } = store;
+
+	// Each change of the grid increments the revision.
+	let revision = 0;
+	function set(g: GridData) {
+		revision++;
+		store.set(g);
+	}
+	function update(fn: (g: GridData) => GridData) {
+		revision++;
+		store.update(fn);
+	}
+
+	// The grid before the last rotation. If the grid has not changed since, the opposite
+	// rotation restores this grid. A second resample would lose detail.
+	let beforeRotation: { revision: number; grid: GridData; direction: 'cw' | 'ccw' } | null = null;
 
 	let undoStack: GridData[] = [];
 	let redoStack: GridData[] = [];
@@ -126,6 +143,19 @@ function createGridStore() {
 		replaceGrid(newGrid: GridData) {
 			pushUndo();
 			set(newGrid);
+		},
+
+		/** Turn the pattern 90° on the ring lattice. Pushes undo. */
+		rotateImage(direction: 'cw' | 'ccw', spacing: CellSpacing) {
+			const current = get({ subscribe });
+			const restore =
+				beforeRotation !== null &&
+				beforeRotation.revision === revision &&
+				beforeRotation.direction !== direction;
+			const next = restore ? beforeRotation!.grid : rotateGrid(current, spacing, direction);
+			pushUndo();
+			set(next);
+			beforeRotation = { revision, grid: current, direction };
 		},
 
 		/** Resize the grid, preserving existing content where possible. Pushes undo. */

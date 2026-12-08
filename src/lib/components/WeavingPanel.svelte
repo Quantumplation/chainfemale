@@ -3,8 +3,9 @@
 	import { gridStore } from '$lib/stores/grid';
 	import { renderMode, density, rotated } from '$lib/stores/tools';
 	import { scrollToRing } from '$lib/stores/viewport';
-	import { getUpperNeighbors } from '$lib/canvas/ringGeometry';
-	import type { WeavingState, GridData, RenderMode, Density } from '$lib/types';
+	import { throughCells, sameColorRun } from '$lib/canvas/weavingOrder';
+	import { PRESET_COLORS } from '$lib/stores/palette';
+	import type { WeavingState, GridData, RenderMode, Density, Cell } from '$lib/types';
 
 	let state: WeavingState;
 	let grid: GridData;
@@ -25,18 +26,23 @@
 		? state.order[state.currentIndex]
 		: null;
 	$: currentRingColor = currentRing && grid[currentRing.row]?.[currentRing.col]?.color || '#000';
-	$: neighborColors = currentRing ? getNeighborColors(currentRing.row, currentRing.col) : [];
+	$: through = throughCells(grid, state);
+	$: existingColors = colorsOf(through.existing);
+	$: addedColors = colorsOf(through.added);
+	$: run = sameColorRun(grid, state);
 
-	function getNeighborColors(row: number, col: number): string[] {
-		const neighbors = getUpperNeighbors(row, col);
+	function colorsOf(cells: Cell[]): string[] {
 		const colors: string[] = [];
-		for (const n of neighbors) {
-			if (n.row >= 0 && n.row < grid.length && n.col >= 0 && n.col < grid[n.row].length) {
-				const ring = grid[n.row][n.col];
-				if (ring) colors.push(ring.color);
-			}
+		for (const c of cells) {
+			const ring = grid[c.row]?.[c.col];
+			if (ring) colors.push(ring.color);
 		}
 		return colors;
+	}
+
+	function colorName(hex: string): string {
+		const preset = PRESET_COLORS.find((p) => p.hex === hex);
+		return preset ? preset.name : hex;
 	}
 
 	function doAdvance() {
@@ -72,21 +78,43 @@
 		</div>
 
 		<div class="info">
-			Ring {current.toLocaleString()} / {total.toLocaleString()}
+			Step {current.toLocaleString()} / {total.toLocaleString()}
 		</div>
 
 		{#if currentRing}
 			<div class="current-color">
 				<span class="color-swatch" style="background-color: {currentRingColor}"></span>
-				<span>{currentRingColor}</span>
+				<span>{colorName(currentRingColor)}</span>
+				<span class="run">
+					{#if run.more > 0}
+						· {run.more.toLocaleString()} more {run.more === 1 ? 'ring' : 'rings'} of this color
+					{:else if run.nextColor}
+						· last ring of this color
+					{/if}
+				</span>
+				{#if run.nextColor}
+					<span class="run">
+						· next color:
+						<span class="color-swatch small" style="background-color: {run.nextColor}"></span>
+						{colorName(run.nextColor)}
+					</span>
+				{/if}
 			</div>
 			<div class="position">
 				Row {currentRing.row + 1}, Col {currentRing.col + 1}
 			</div>
-			{#if neighborColors.length > 0}
+			{#if addedColors.length > 0}
+				<div class="neighbors">
+					<span class="neighbors-label">Starting strip — put on {addedColors.length} new closed {addedColors.length === 1 ? 'ring' : 'rings'}:</span>
+					{#each addedColors as nc}
+						<span class="color-swatch neighbor-swatch" style="background-color: {nc}; border-color: #00bfff"></span>
+					{/each}
+				</div>
+			{/if}
+			{#if existingColors.length > 0}
 				<div class="neighbors">
 					<span class="neighbors-label">Through:</span>
-					{#each neighborColors as nc}
+					{#each existingColors as nc}
 						<span class="color-swatch neighbor-swatch" style="background-color: {nc}; border-color: #00bfff"></span>
 					{/each}
 				</div>
@@ -157,6 +185,16 @@
 		height: 16px;
 		border: 1px solid #666;
 		border-radius: 2px;
+	}
+	.run {
+		color: #ccc;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.color-swatch.small {
+		width: 11px;
+		height: 11px;
 	}
 	.neighbors {
 		display: flex;

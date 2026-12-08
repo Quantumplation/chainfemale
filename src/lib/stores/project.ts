@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { gridStore } from './grid';
 import { customColors } from './palette';
+import { ringAR } from './tools';
 import { renderToOffscreen } from '$lib/canvas/drawGrid';
 import type { RenderMode, Density, GridData, ProjectData } from '$lib/types';
 
@@ -12,6 +13,7 @@ export function saveProject() {
 		version: 1,
 		grid,
 		palette: custom,
+		ringAR: get(ringAR),
 		rows: grid.length,
 		cols: grid.length > 0 ? grid[0].length : 0,
 		createdAt: new Date().toISOString(),
@@ -39,6 +41,7 @@ export function loadProject(file: File): Promise<void> {
 				if (data.palette && data.palette.length > 0) {
 					customColors.set(data.palette);
 				}
+				if (typeof data.ringAR === 'number') ringAR.set(data.ringAR);
 				resolve();
 			} catch (e) {
 				reject(e);

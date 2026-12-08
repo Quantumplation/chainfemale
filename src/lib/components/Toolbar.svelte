@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { toolMode, renderMode, density, rotated, brushSize } from '$lib/stores/tools';
+	import { toolMode, renderMode, density, rotated, brushSize, ringAR } from '$lib/stores/tools';
+	import { fitView, rotateImage, rotateOrientation } from '$lib/actions';
+	import { MIN_RING_AR, MAX_RING_AR } from '$lib/canvas/ringGeometry';
 	import { gridStore } from '$lib/stores/grid';
-	import { viewport, fitToContent } from '$lib/stores/viewport';
 	import { weavingState, startWeaving, stopWeaving } from '$lib/stores/weaving';
 	import { saveProject, loadProject, exportPNG } from '$lib/stores/project';
 	import type { ToolMode, RenderMode, Density } from '$lib/types';
@@ -19,6 +20,15 @@
 	rotated.subscribe((r) => (currentRotated = r));
 	brushSize.subscribe((b) => (currentBrushSize = b));
 	weavingState.subscribe((w) => (isWeaving = w.active));
+	let currentRingAR: number;
+	ringAR.subscribe((a) => (currentRingAR = a));
+
+	function setRingAR(e: Event) {
+		const input = e.target as HTMLInputElement;
+		const val = parseFloat(input.value);
+		if (Number.isFinite(val)) ringAR.set(Math.max(MIN_RING_AR, Math.min(MAX_RING_AR, val)));
+		input.value = String(currentRingAR);
+	}
 
 	function setTool(t: ToolMode) {
 		toolMode.set(t);
@@ -47,18 +57,6 @@
 		}
 	}
 
-	function toggleRotation() {
-		rotated.update((r) => !r);
-	}
-
-	function handleFit() {
-		let grid: any;
-		gridStore.subscribe((g) => (grid = g))();
-		const container = document.querySelector('.canvas-container');
-		if (container) {
-			fitToContent(grid, currentRenderMode, currentDensity, container.clientWidth, container.clientHeight, currentRotated);
-		}
-	}
 
 	let fileInput: HTMLInputElement;
 
@@ -146,8 +144,37 @@
 			/>
 			<span class="slider-label">Spread</span>
 		</div>
-		<button class:active={currentRotated} onclick={toggleRotation} title="Rotate 90° (T)">Rotate</button>
-		<button onclick={handleFit} title="Fit to content (F)">Fit</button>
+		<label
+			class="ar-group"
+			title="Ring aspect ratio: inner diameter ÷ wire diameter. A smaller number gives a thicker wire. Applies to the Rings view."
+		>
+			<span class="slider-label">AR</span>
+			<input
+				type="number"
+				class="ar-input"
+				min={MIN_RING_AR}
+				max={MAX_RING_AR}
+				step="0.1"
+				value={currentRingAR}
+				onchange={setRingAR}
+			/>
+		</label>
+		<button
+			class:active={currentRotated}
+			onclick={rotateOrientation}
+			disabled={isWeaving}
+			title="Turn the rings 90°. The pattern stays upright. (T)"
+		>
+			Rotate Orientation
+		</button>
+		<button
+			onclick={rotateImage}
+			disabled={isWeaving}
+			title="Turn the pattern 90° clockwise. The rings keep their orientation. (Shift+T)"
+		>
+			Rotate Image
+		</button>
+		<button onclick={fitView} title="Fit to content (F)">Fit</button>
 	</div>
 
 	<div class="separator"></div>
@@ -191,6 +218,25 @@
 	}
 	button:hover {
 		background: #444;
+	}
+	button:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.ar-group {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		margin: 0 4px;
+	}
+	.ar-input {
+		width: 48px;
+		background: #333;
+		color: #ddd;
+		border: 1px solid #555;
+		border-radius: 3px;
+		padding: 3px 4px;
+		font-size: 12px;
 	}
 	button.active {
 		background: #5a7abf;

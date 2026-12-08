@@ -2,6 +2,9 @@ import { writable, get } from 'svelte/store';
 import type { Viewport, GridData, RenderMode, Density } from '$lib/types';
 import { getSpacing } from '$lib/canvas/ringGeometry';
 
+export const MIN_ZOOM = 0.02;
+export const MAX_ZOOM = 10;
+
 export const viewport = writable<Viewport>({
 	offsetX: 40,
 	offsetY: 40,
@@ -18,7 +21,7 @@ export function pan(dx: number, dy: number) {
 
 export function zoomAtPoint(canvasX: number, canvasY: number, factor: number) {
 	viewport.update((v) => {
-		const newZoom = Math.max(0.5, Math.min(10, v.zoom * factor));
+		const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, v.zoom * factor));
 		const ratio = newZoom / v.zoom;
 		return {
 			zoom: newZoom,
@@ -49,7 +52,7 @@ export function fitToContent(
 	const padding = 40;
 	const scaleX = (canvasWidth - padding * 2) / contentW;
 	const scaleY = (canvasHeight - padding * 2) / contentH;
-	const zoom = Math.max(0.5, Math.min(10, Math.min(scaleX, scaleY)));
+	const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.min(scaleX, scaleY)));
 
 	viewport.set({
 		zoom,
