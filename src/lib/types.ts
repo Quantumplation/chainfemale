@@ -20,7 +20,7 @@ export interface ProjectData {
 	updatedAt: string;
 }
 
-export type ToolMode = 'paint' | 'erase' | 'eyedropper' | 'fill';
+export type ToolMode = 'paint' | 'erase' | 'eyedropper' | 'fill' | 'pan';
 
 export type RenderMode = 'diagrammatic' | 'rings';
 /** Continuous spacing: 0 = packed (densest), 1 = spread (most open while still interlocking). */

@@ -65,6 +65,9 @@
 				case 'g':
 					toolMode.set('fill');
 					break;
+				case 'h':
+					toolMode.set('pan');
+					break;
 				case 'd':
 					density.update((d) => (d < 0.5 ? 1 : 0));
 					break;

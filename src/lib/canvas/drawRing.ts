@@ -1,92 +1,157 @@
 import type { CellSpacing, RenderMode, Density } from '$lib/types';
-import { ringTilt, RING_PATH_RADIUS, RING_TUBE_WIDTH, RING_OUTER_RADIUS } from './ringGeometry';
+import { ringTilt, RING_PATH_RADIUS, RING_TUBE_WIDTH } from './ringGeometry';
 
-export interface DrawRingOptions {
-	ctx: CanvasRenderingContext2D;
-	x: number;
+/**
+ * Ring sprites.
+ *
+ * A pattern has many rings and few colors. The renderer draws each distinct ring
+ * image one time into a small offscreen canvas (a sprite). It then copies the sprite
+ * to each ring position with drawImage. A copy costs much less than a path fill.
+ *
+ * A sprite set is valid for one render mode, one density, and one scale.
+ */
+
+export type RingSlice = 'top' | 'middle' | 'bottom';
+
+/** A horizontal band of a ring image. `y` and `h` are in grid units, relative to the top of the sprite box. */
+export interface SpritePart {
+	canvas: HTMLCanvasElement;
 	y: number;
-	row: number;
-	color: string;
-	spacing: CellSpacing;
-	renderMode: RenderMode;
-	density: Density;
-	dimmed?: boolean;
-	highlighted?: boolean;
-	neighborHighlighted?: boolean;
-	/** For interlocking z-order: which vertical slice to draw. */
-	slice?: 'top' | 'middle' | 'bottom';
+	h: number;
 }
 
-export function drawRing(opts: DrawRingOptions): void {
-	const { ctx, x, y, row, color, spacing, renderMode, density, dimmed, highlighted, neighborHighlighted, slice } = opts;
+export interface RingSprites {
+	/** Diagrammatic mode: the ring image for even rows and for odd rows. */
+	even: SpritePart | null;
+	odd: SpritePart | null;
+	/** Rings mode: the three slices used for the interlocking z-order. */
+	top: SpritePart | null;
+	middle: SpritePart | null;
+	bottom: SpritePart | null;
+}
 
-	ctx.save();
+export interface SpriteSet {
+	/** Half of the sprite box side, in grid units. The box center is the ring center. */
+	half: number;
+	get(color: string): RingSprites;
+}
 
-	if (dimmed) {
-		ctx.globalAlpha = 0.3;
+/** Half of the rings-mode sprite box: outer edge of the dark stroke, plus 1 unit. */
+const RING_SPRITE_HALF = RING_PATH_RADIUS + (RING_TUBE_WIDTH + 2) / 2 + 1;
+
+let cachedKey = '';
+let cachedSet: SpriteSet | null = null;
+
+export function getSpriteSet(renderMode: RenderMode, density: Density, spacing: CellSpacing, scale: number): SpriteSet {
+	const key = `${renderMode}|${density}|${scale}`;
+	if (cachedSet && cachedKey === key) return cachedSet;
+
+	const half = renderMode === 'rings' ? RING_SPRITE_HALF : Math.max(spacing.radiusX, spacing.radiusY) + 2;
+	// The sprite has a whole number of pixels. `pxPerUnit` maps the box to those pixels.
+	const sizePx = Math.max(2, Math.ceil(2 * half * scale));
+	const pxPerUnit = sizePx / (2 * half);
+	const byColor = new Map<string, RingSprites>();
+
+	function newCanvas(w: number, h: number): HTMLCanvasElement {
+		const c = document.createElement('canvas');
+		c.width = w;
+		c.height = h;
+		return c;
 	}
 
-	if (renderMode === 'rings') {
-		if (slice) {
-			// Clip to the appropriate vertical slice for interlocking
-			const splitDist = spacing.cellH / 2;
-			const margin = RING_PATH_RADIUS + RING_TUBE_WIDTH + 12;
-			ctx.beginPath();
-			if (slice === 'top') {
-				ctx.rect(x - margin, y - margin, margin * 2, margin - splitDist);
-			} else if (slice === 'bottom') {
-				ctx.rect(x - margin, y + splitDist, margin * 2, margin - splitDist);
-			} else {
-				ctx.rect(x - margin, y - splitDist, margin * 2, splitDist * 2);
+	/** A canvas of the full sprite box. Drawing coordinates are grid units with the ring center at (0, 0). */
+	function fullSprite(draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
+		const c = newCanvas(sizePx, sizePx);
+		const ctx = c.getContext('2d')!;
+		ctx.scale(pxPerUnit, pxPerUnit);
+		ctx.translate(half, half);
+		draw(ctx);
+		return c;
+	}
+
+	/** Copy pixel rows [fromPx, toPx) of a full sprite into a canvas of its own. */
+	function band(full: HTMLCanvasElement, fromPx: number, toPx: number): SpritePart | null {
+		const rows = toPx - fromPx;
+		if (rows <= 0) return null;
+		const c = newCanvas(sizePx, rows);
+		c.getContext('2d')!.drawImage(full, 0, fromPx, sizePx, rows, 0, 0, sizePx, rows);
+		return { canvas: c, y: fromPx / pxPerUnit, h: rows / pxPerUnit };
+	}
+
+	function build(color: string): RingSprites {
+		if (renderMode === 'rings') {
+			const full = fullSprite((ctx) =>
+				drawCircularAnnulus(ctx, 0, 0, RING_PATH_RADIUS, RING_TUBE_WIDTH, color, 0, Math.PI * 2)
+			);
+			// Slice boundaries at ±(cellH / 2) from the ring center, on whole pixel rows.
+			// The three bands then join with no gap and no overlap.
+			const midPx = Math.round(sizePx / 2);
+			const splitPx = Math.round((spacing.cellH / 2) * pxPerUnit);
+			const a = Math.max(0, midPx - splitPx);
+			const b = Math.min(sizePx, midPx + splitPx);
+			return {
+				even: null,
+				odd: null,
+				top: band(full, 0, a),
+				middle: band(full, a, b),
+				bottom: band(full, b, sizePx)
+			};
+		}
+		const part = (row: number): SpritePart => ({
+			canvas: fullSprite((ctx) =>
+				drawDiagrammatic(ctx, 0, 0, spacing.radiusX, spacing.radiusY, ringTilt(row), color, density)
+			),
+			y: 0,
+			h: 2 * half
+		});
+		return { even: part(0), odd: part(1), top: null, middle: null, bottom: null };
+	}
+
+	cachedKey = key;
+	cachedSet = {
+		half,
+		get(color: string): RingSprites {
+			let sprites = byColor.get(color);
+			if (!sprites) {
+				sprites = build(color);
+				byColor.set(color, sprites);
 			}
-			ctx.clip();
+			return sprites;
 		}
+	};
+	return cachedSet;
+}
 
-		// Glow for highlighted/neighbor rings (drawn before the ring so it appears behind)
-		if (highlighted || neighborHighlighted) {
-			ctx.save();
-			ctx.globalAlpha = 1;
-			ctx.shadowColor = highlighted ? '#ffd700' : '#00bfff';
-			ctx.shadowBlur = highlighted ? 18 : 14;
-			ctx.beginPath();
-			ctx.arc(x, y, RING_PATH_RADIUS, 0, Math.PI * 2);
-			ctx.strokeStyle = highlighted ? '#ffd700' : '#00bfff';
-			ctx.lineWidth = RING_TUBE_WIDTH + 4;
-			ctx.stroke();
-			ctx.restore();
-		}
+/** Rings mode: the glow behind the current weaving ring (gold) or one of its neighbors (blue). */
+export function drawRingGlow(ctx: CanvasRenderingContext2D, x: number, y: number, current: boolean): void {
+	ctx.save();
+	ctx.globalAlpha = 1;
+	ctx.shadowColor = current ? '#ffd700' : '#00bfff';
+	ctx.shadowBlur = current ? 18 : 14;
+	ctx.beginPath();
+	ctx.arc(x, y, RING_PATH_RADIUS, 0, Math.PI * 2);
+	ctx.strokeStyle = current ? '#ffd700' : '#00bfff';
+	ctx.lineWidth = RING_TUBE_WIDTH + 4;
+	ctx.stroke();
+	ctx.restore();
+}
 
-		drawCircularAnnulus(ctx, x, y, RING_PATH_RADIUS, RING_TUBE_WIDTH, color, 0, Math.PI * 2);
-	} else {
-		const tilt = ringTilt(row);
-		drawDiagrammatic(ctx, x, y, spacing.radiusX, spacing.radiusY, tilt, color, density);
-	}
-
-	// Draw overlays for diagrammatic mode (ring mode uses glow drawn before the annulus)
-	if (renderMode !== 'rings' && (!slice || slice === 'middle')) {
-		if (neighborHighlighted) {
-			ctx.globalAlpha = 1;
-			ctx.beginPath();
-			ctx.ellipse(x, y, spacing.radiusX + 3, spacing.radiusY + 3, ringTilt(row), 0, Math.PI * 2);
-			ctx.strokeStyle = '#00bfff';
-			ctx.lineWidth = 2;
-			ctx.setLineDash([3, 3]);
-			ctx.stroke();
-			ctx.setLineDash([]);
-		}
-
-		if (highlighted) {
-			ctx.globalAlpha = 1;
-			ctx.beginPath();
-			ctx.ellipse(x, y, spacing.radiusX + 2, spacing.radiusY + 2, ringTilt(row), 0, Math.PI * 2);
-			ctx.strokeStyle = '#ffd700';
-			ctx.lineWidth = 2;
-			ctx.setLineDash([4, 3]);
-			ctx.stroke();
-			ctx.setLineDash([]);
-		}
-	}
-
+/** Diagrammatic mode: the dashed outline on the current weaving ring (gold) or one of its neighbors (blue). */
+export function drawDiagramOutline(
+	ctx: CanvasRenderingContext2D,
+	x: number, y: number, row: number,
+	spacing: CellSpacing,
+	current: boolean
+): void {
+	const grow = current ? 2 : 3;
+	ctx.save();
+	ctx.globalAlpha = 1;
+	ctx.beginPath();
+	ctx.ellipse(x, y, spacing.radiusX + grow, spacing.radiusY + grow, ringTilt(row), 0, Math.PI * 2);
+	ctx.strokeStyle = current ? '#ffd700' : '#00bfff';
+	ctx.lineWidth = 2;
+	ctx.setLineDash(current ? [4, 3] : [3, 3]);
+	ctx.stroke();
 	ctx.restore();
 }
 

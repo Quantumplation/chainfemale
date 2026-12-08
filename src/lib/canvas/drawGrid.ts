@@ -1,6 +1,29 @@
 import type { GridData, Viewport, RenderMode, Density, WeavingState } from '$lib/types';
-import { getSpacing, ringCenter, getUpperNeighbors, RING_OUTER_RADIUS } from './ringGeometry';
-import { drawRing } from './drawRing';
+import { getSpacing, getUpperNeighbors } from './ringGeometry';
+import { getSpriteSet, drawRingGlow, drawDiagramOutline, type RingSlice, type SpritePart } from './drawRing';
+
+type WeavingOrder = WeavingState['order'];
+
+/** Cell key → position in the weaving order. One map per order array. */
+const orderIndexCache = new WeakMap<WeavingOrder, Map<number, number>>();
+const KEY_STRIDE = 1_000_000;
+
+function cellKey(row: number, col: number): number {
+	return row * KEY_STRIDE + col;
+}
+
+function getOrderIndex(order: WeavingOrder): Map<number, number> {
+	let index = orderIndexCache.get(order);
+	if (!index) {
+		index = new Map();
+		for (let i = 0; i < order.length; i++) {
+			const key = cellKey(order[i].row, order[i].col);
+			if (!index.has(key)) index.set(key, i);
+		}
+		orderIndexCache.set(order, index);
+	}
+	return index;
+}
 
 export function drawGrid(
 	ctx: CanvasRenderingContext2D,
@@ -15,6 +38,9 @@ export function drawGrid(
 ): void {
 	const { offsetX, offsetY, zoom } = viewport;
 	const spacing = getSpacing(renderMode, density);
+	const rows = grid.length;
+	const cols = rows > 0 ? grid[0].length : 0;
+	const contentW = (cols + 1) * spacing.cellW;
 
 	ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 	ctx.save();
@@ -22,92 +48,122 @@ export function drawGrid(
 	ctx.scale(zoom, zoom);
 
 	if (rotated) {
-		const rows = grid.length;
-		const cols = rows > 0 ? grid[0].length : 0;
-		const contentW = (cols + 1) * spacing.cellW;
 		// Rotate 90° CW: grid (x,y) → screen (y, contentW - x)
 		ctx.translate(0, contentW);
 		ctx.rotate(-Math.PI / 2);
 	}
 
-	// Determine visible bounds for culling (skip when rotated for simplicity)
-	const marginX = Math.max(spacing.cellW, spacing.radiusX * 2 + 4);
-	const marginY = Math.max(spacing.cellH, spacing.radiusY * 2 + 4);
+	// Visible rectangle in grid coordinates.
+	const left = -offsetX / zoom;
+	const right = (canvasWidth - offsetX) / zoom;
+	const top = -offsetY / zoom;
+	const bottom = (canvasHeight - offsetY) / zoom;
 	let minX: number, maxX: number, minY: number, maxY: number;
 	if (rotated) {
-		// Use generous bounds — canvas natural clipping handles the rest
-		const maxDim = Math.max(canvasWidth, canvasHeight);
-		minX = -(maxDim + offsetX) / zoom - marginX;
-		maxX = (maxDim + offsetX) / zoom + marginX;
-		minY = -(maxDim + offsetY) / zoom - marginY;
-		maxY = (maxDim + offsetY) / zoom + marginY;
+		// Inverse of the rotation above: grid x = contentW - screen y, grid y = screen x.
+		minX = contentW - bottom;
+		maxX = contentW - top;
+		minY = left;
+		maxY = right;
 	} else {
-		minX = -offsetX / zoom - marginX;
-		maxX = (canvasWidth - offsetX) / zoom + marginX;
-		minY = -offsetY / zoom - marginY;
-		maxY = (canvasHeight - offsetY) / zoom + marginY;
+		minX = left;
+		maxX = right;
+		minY = top;
+		maxY = bottom;
 	}
 
-	const rows = grid.length;
+	// Rows and columns that can touch the visible rectangle. The margin covers the
+	// ring radius, the odd-row half-cell offset, and the weaving highlight glow.
+	const margin = Math.max(spacing.radiusX, spacing.radiusY) + 24;
+	const firstRow = Math.max(0, Math.floor((minY - margin) / spacing.cellH) - 1);
+	const lastRow = Math.min(rows - 1, Math.ceil((maxY + margin) / spacing.cellH));
+	const firstCol = Math.max(0, Math.floor((minX - margin) / spacing.cellW) - 1);
+	const lastColVisible = Math.ceil((maxX + margin) / spacing.cellW);
 
 	// Current weaving ring position
 	let weavingRow = -1;
 	let weavingCol = -1;
-	if (weaving.active && weaving.order.length > 0 && weaving.currentIndex < weaving.order.length) {
-		const cur = weaving.order[weaving.currentIndex];
-		weavingRow = cur.row;
-		weavingCol = cur.col;
+	let orderIndex: Map<number, number> | null = null;
+	if (weaving.active && weaving.order.length > 0) {
+		orderIndex = getOrderIndex(weaving.order);
+		if (weaving.currentIndex < weaving.order.length) {
+			const cur = weaving.order[weaving.currentIndex];
+			weavingRow = cur.row;
+			weavingCol = cur.col;
+		}
 	}
 
-	// Compute neighbor highlight positions when weaving
-	const neighborSet = new Set<string>();
+	// The upper neighbors of the current weaving ring (at most 2).
+	const neighborKeys: number[] = [];
 	if (weaving.active && weavingRow >= 0) {
-		const neighbors = getUpperNeighbors(weavingRow, weavingCol);
-		for (const n of neighbors) {
+		for (const n of getUpperNeighbors(weavingRow, weavingCol)) {
 			if (n.row >= 0 && n.row < rows && n.col >= 0 && n.col < grid[n.row].length) {
-				if (grid[n.row][n.col]) {
-					neighborSet.add(`${n.row},${n.col}`);
-				}
+				if (grid[n.row][n.col]) neighborKeys.push(cellKey(n.row, n.col));
 			}
 		}
 	}
 
-	function drawCell(row: number, col: number, slice?: 'top' | 'middle' | 'bottom') {
-		const ring = grid[row][col];
-		if (!ring) return;
+	const sprites = getSpriteSet(renderMode, density, spacing, zoom);
+	const half = sprites.half;
+	const size = half * 2;
+	const cellW = spacing.cellW;
+	const cellH = spacing.cellH;
+	const isRings = renderMode === 'rings';
 
-		const { x, y } = ringCenter(row, col, spacing);
-		if (x < minX || x > maxX || y < minY || y > maxY) return;
+	function drawRowSlice(row: number, slice?: RingSlice) {
+		const cells = grid[row];
+		const lastCol = Math.min(cells.length - 1, lastColVisible);
+		const y = row * cellH + cellH / 2;
+		const rowOffset = row % 2 === 1 ? cellW / 2 : 0;
+		const odd = row % 2 === 1;
 
-		const isCurrentWeaving = weaving.active && row === weavingRow && col === weavingCol;
-		const isNeighborHighlighted = neighborSet.has(`${row},${col}`);
-		const isDimmed =
-			weaving.active &&
-			weaving.order.length > 0 &&
-			!isCurrentWeaving &&
-			!isNeighborHighlighted &&
-			isBeforeCurrentInWeaving(row, col, weaving);
+		for (let col = firstCol; col <= lastCol; col++) {
+			const ring = cells[col];
+			if (!ring) continue;
+			const x = col * cellW + cellW / 2 + rowOffset;
 
-		drawRing({
-			ctx,
-			x,
-			y,
-			row,
-			color: ring.color,
-			spacing,
-			renderMode,
-			density,
-			dimmed: isDimmed,
-			highlighted: isCurrentWeaving,
-			neighborHighlighted: isNeighborHighlighted,
-			slice
-		});
-	}
+			let highlighted = false;
+			let neighborHighlighted = false;
+			let dimmed = false;
+			if (orderIndex) {
+				const key = cellKey(row, col);
+				highlighted = row === weavingRow && col === weavingCol;
+				neighborHighlighted = neighborKeys.includes(key);
+				if (!highlighted && !neighborHighlighted) {
+					const idx = orderIndex.get(key);
+					dimmed = idx !== undefined && idx < weaving.currentIndex;
+				}
+			}
 
-	function drawRowSlice(row: number, slice?: 'top' | 'middle' | 'bottom') {
-		const cols = grid[row].length;
-		for (let col = 0; col < cols; col++) {
-			drawCell(row, col, slice);
+			const set = sprites.get(ring.color);
+			let part: SpritePart | null;
+			if (isRings) {
+				part = slice === 'top' ? set.top : slice === 'bottom' ? set.bottom : set.middle;
+			} else {
+				part = odd ? set.odd : set.even;
+			}
+			if (!part) continue;
+
+			if (isRings && (highlighted || neighborHighlighted)) {
+				// The glow goes behind the ring. Clip it to the band of this slice.
+				ctx.save();
+				ctx.beginPath();
+				const above = slice === 'top' ? 24 : 0;
+				const below = slice === 'bottom' ? 24 : 0;
+				ctx.rect(x - half - 24, y - half + part.y - above, size + 48, part.h + above + below);
+				ctx.clip();
+				drawRingGlow(ctx, x, y, highlighted);
+				ctx.restore();
+			}
+
+			if (dimmed) ctx.globalAlpha = 0.3;
+			ctx.drawImage(part.canvas, x - half, y - half + part.y, size, part.h);
+			if (dimmed) ctx.globalAlpha = 1;
+
+			if (!isRings) {
+				if (neighborHighlighted) drawDiagramOutline(ctx, x, y, row, spacing, false);
+				if (highlighted) drawDiagramOutline(ctx, x, y, row, spacing, true);
+			}
 		}
 	}
 
@@ -129,13 +185,16 @@ export function drawGrid(
 		//   - odd.mid IN FRONT of next-even.top  (covers the tops below)
 		//   - next-even.mid IN FRONT of odd.bot  (from the next pair)
 
+		// Start on an even row so the pair structure is kept.
+		const firstEven = firstRow - (firstRow % 2);
+
 		// Phase 1: all even-row tops
-		for (let r = 0; r < rows; r += 2) {
+		for (let r = firstEven; r <= lastRow; r += 2) {
 			drawRowSlice(r, 'top');
 		}
 
 		// Phase 2: process even-odd pairs
-		for (let r = 0; r < rows; r += 2) {
+		for (let r = firstEven; r <= lastRow; r += 2) {
 			drawRowSlice(r, 'middle');
 
 			if (r + 1 < rows) {
@@ -151,20 +210,12 @@ export function drawGrid(
 		}
 	} else {
 		// Diagrammatic: single-pass top-to-bottom
-		for (let row = 0; row < rows; row++) {
+		for (let row = firstRow; row <= lastRow; row++) {
 			drawRowSlice(row);
 		}
 	}
 
 	ctx.restore();
-}
-
-function isBeforeCurrentInWeaving(row: number, col: number, weaving: WeavingState): boolean {
-	for (let i = 0; i < weaving.currentIndex; i++) {
-		const pos = weaving.order[i];
-		if (pos.row === row && pos.col === col) return true;
-	}
-	return false;
 }
 
 /** Render grid to an offscreen canvas at 1:1 scale for PNG export. */

@@ -111,6 +111,13 @@
 		<button class:active={currentTool === 'fill'} onclick={() => setTool('fill')} title="Fill (G)">
 			Fill
 		</button>
+		<button
+			class:active={currentTool === 'pan'}
+			onclick={() => setTool('pan')}
+			title="Pan (H). Also: hold Space and drag, right-click drag, or middle-click drag"
+		>
+			Pan
+		</button>
 	</div>
 
 	<div class="separator"></div>

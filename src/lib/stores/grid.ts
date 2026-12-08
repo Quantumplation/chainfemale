@@ -46,6 +46,18 @@ function createGridStore() {
 			});
 		},
 
+		/** Set or erase (color = null) several rings in one store update. Does NOT push undo. */
+		setRings(cells: { row: number; col: number }[], color: string | null) {
+			update((g) => {
+				for (const { row, col } of cells) {
+					if (row >= 0 && row < g.length && col >= 0 && col < g[row].length) {
+						g[row][col] = color === null ? null : { color };
+					}
+				}
+				return g;
+			});
+		},
+
 		/** Erase a single ring. Does NOT push undo. */
 		eraseRing(row: number, col: number) {
 			update((g) => {

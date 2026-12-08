@@ -17,6 +17,7 @@
 	let lastPanX = 0;
 	let lastPanY = 0;
 	let lastPaintedCell: string | null = null;
+	let spaceHeld = false;
 
 	let currentGrid: GridData;
 	let currentViewport: Viewport;
@@ -45,9 +46,20 @@
 		drawGrid(ctx, currentGrid, currentViewport, currentRenderMode, currentDensity, currentWeaving, width, height, currentRotated);
 	}
 
+	// Draw at most once per animation frame, however many state changes arrive.
+	let frameRequested = false;
+	function scheduleRender() {
+		if (frameRequested) return;
+		frameRequested = true;
+		requestAnimationFrame(() => {
+			frameRequested = false;
+			render();
+		});
+	}
+
 	// Re-render on any state change
 	$: if (canvasEl && currentGrid && currentViewport && currentRenderMode && currentDensity != null && currentRotated != null && currentWeaving) {
-		render();
+		scheduleRender();
 	}
 
 	onMount(() => {
@@ -64,7 +76,35 @@
 		canvasEl.width = width;
 		canvasEl.height = height;
 		render();
-		return () => ro.disconnect();
+
+		// Hold Space to pan with a left-button drag. Weaving mode uses Space to advance, so skip it there.
+		function isTextInput(t: EventTarget | null) {
+			const tag = (t as HTMLElement | null)?.tagName;
+			return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+		}
+		function onKeyDown(e: KeyboardEvent) {
+			if (e.code !== 'Space' || currentWeaving.active || isTextInput(e.target)) return;
+			e.preventDefault();
+			spaceHeld = true;
+		}
+		function onKeyUp(e: KeyboardEvent) {
+			if (e.code !== 'Space') return;
+			if (spaceHeld) e.preventDefault();
+			spaceHeld = false;
+		}
+		function onBlur() {
+			spaceHeld = false;
+		}
+		window.addEventListener('keydown', onKeyDown);
+		window.addEventListener('keyup', onKeyUp);
+		window.addEventListener('blur', onBlur);
+
+		return () => {
+			ro.disconnect();
+			window.removeEventListener('keydown', onKeyDown);
+			window.removeEventListener('keyup', onKeyUp);
+			window.removeEventListener('blur', onBlur);
+		};
 	});
 
 	function applyTool(e: PointerEvent) {
@@ -88,10 +128,10 @@
 
 		if (currentTool === 'paint') {
 			const cells = hexNeighbors(hit.row, hit.col, currentBrushSize, currentGrid.length, currentGrid[0].length);
-			for (const c of cells) gridStore.setRing(c.row, c.col, currentColor);
+			gridStore.setRings(cells, currentColor);
 		} else if (currentTool === 'erase') {
 			const cells = hexNeighbors(hit.row, hit.col, currentBrushSize, currentGrid.length, currentGrid[0].length);
-			for (const c of cells) gridStore.eraseRing(c.row, c.col);
+			gridStore.setRings(cells, null);
 		} else if (currentTool === 'eyedropper') {
 			const ring = currentGrid[hit.row]?.[hit.col];
 			if (ring) {
@@ -104,7 +144,11 @@
 	}
 
 	function onPointerDown(e: PointerEvent) {
-		if (e.button === 1 || (e.button === 0 && e.altKey)) {
+		const panGesture =
+			e.button === 1 ||
+			e.button === 2 ||
+			(e.button === 0 && (e.altKey || spaceHeld || currentTool === 'pan'));
+		if (panGesture) {
 			panning = true;
 			lastPanX = e.clientX;
 			lastPanY = e.clientY;
@@ -158,10 +202,13 @@
 
 <div class="canvas-container">
 	<canvas
+		class:pan={currentTool === 'pan' || spaceHeld}
+		class:panning
 		bind:this={canvasEl}
 		onpointerdown={onPointerDown}
 		onpointermove={onPointerMove}
 		onpointerup={onPointerUp}
+		onpointercancel={onPointerUp}
 		onwheel={onWheel}
 		oncontextmenu={onContextMenu}
 	></canvas>
@@ -178,5 +225,13 @@
 		width: 100%;
 		height: 100%;
 		cursor: crosshair;
+		/* Send touch drags to the pointer handlers instead of scrolling the page. */
+		touch-action: none;
+	}
+	canvas.pan {
+		cursor: grab;
+	}
+	canvas.panning {
+		cursor: grabbing;
 	}
 </style>
