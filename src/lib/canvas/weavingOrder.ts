@@ -19,28 +19,26 @@ export function linkedCells(grid: GridData, row: number, col: number): Cell[] {
 /**
  * Build the weaving sequence.
  *
- * Normal view: the sequence starts with a strip of 3 rows. Each step of the strip
- * closes one ring of the middle row through its rings in the top row and the bottom
- * row. The closed rings that are not yet in the strip are the `add` cells of the step.
- * The rows after the strip follow one ring at a time, left to right.
+ * The sequence follows the rows of the ring lattice, because that is how the weave is made.
+ * It starts with a strip of 3 rows. Each step of the strip closes one ring of the middle
+ * row through its rings in the top row and the bottom row. The closed rings that are not
+ * yet in the strip are the `add` cells of the step. The rows after the strip follow one
+ * ring at a time.
  *
- * Rotated view: the sequence goes top to bottom, left to right on the screen.
- * The first screen row is one grid column. Its rings link to each other, so it needs no strip.
+ * Normal view: a lattice row is a horizontal line. Each row goes left to right.
+ * Rotated view: a lattice row is a vertical line, and the rows go left to right across
+ * the screen. Each row goes top to bottom on the screen, which is from the last column
+ * to the first.
  */
 export function buildWeavingOrder(grid: GridData, rotated: boolean): WeavingStep[] {
 	const order: WeavingStep[] = [];
 	const rows = grid.length;
 
-	if (rotated) {
-		for (let row = 0; row < rows; row++) {
-			for (let col = 0; col < grid[row].length; col++) {
-				if (grid[row][col] !== null) order.push({ row, col });
-			}
-		}
-		// Rotated: screen_x ∝ row, screen_y ∝ -col
-		order.sort((a, b) => b.col - a.col || a.row - b.row);
-		return order;
-	}
+	/** Column indexes 0..length-1 in the direction of travel. */
+	const columns = (length: number): number[] => {
+		const cols = Array.from({ length }, (_, i) => i);
+		return rotated ? cols.reverse() : cols;
+	};
 
 	const stripRows = rows >= 2 ? Math.min(rows, 3) : 0;
 	if (stripRows > 0) {
@@ -50,30 +48,24 @@ export function buildWeavingOrder(grid: GridData, rotated: boolean): WeavingStep
 			placed.add(cellKey(step.row, step.col));
 			for (const c of step.add ?? []) placed.add(cellKey(c.row, c.col));
 		};
-		let maxCols = 0;
-		for (let r = 0; r < stripRows; r++) maxCols = Math.max(maxCols, grid[r].length);
 
-		for (let col = 0; col < maxCols; col++) {
+		for (const col of columns(grid[1].length)) {
+			if (grid[1][col] === null) continue;
 			const around = linkedCells(grid, 1, col).filter(
 				(c) => c.row < stripRows && !placed.has(cellKey(c.row, c.col))
 			);
-			if (hasRing(grid, { row: 1, col })) {
-				place({ row: 1, col, add: around });
-			} else {
-				// No middle ring here. The rings at this column cannot join a later step.
-				for (const c of around) if (c.col <= col) place({ row: c.row, col: c.col });
-			}
+			place({ row: 1, col, add: around });
 		}
 		// Rings of the strip that no middle ring links to.
 		for (let r = 0; r < stripRows; r++) {
-			for (let col = 0; col < grid[r].length; col++) {
+			for (const col of columns(grid[r].length)) {
 				if (grid[r][col] !== null && !placed.has(cellKey(r, col))) place({ row: r, col });
 			}
 		}
 	}
 
 	for (let row = stripRows; row < rows; row++) {
-		for (let col = 0; col < grid[row].length; col++) {
+		for (const col of columns(grid[row].length)) {
 			if (grid[row][col] !== null) order.push({ row, col });
 		}
 	}
